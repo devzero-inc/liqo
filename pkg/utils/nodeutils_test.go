@@ -83,6 +83,20 @@ var _ = Describe("NodeUtils", func() {
 
 	Context("mergeNodeSelector", func() {
 
+		// DevZero fork: a DaemonSet pins each pod with a metadata.name field selector, which must survive the merge.
+		It("keeps MatchFields from both selectors", func() {
+			pin := v1.NodeSelectorRequirement{Key: "metadata.name", Operator: v1.NodeSelectorOpIn, Values: []string{"node-a"}}
+			virtual := v1.NodeSelectorRequirement{Key: liqoconst.TypeLabel, Operator: v1.NodeSelectorOpIn, Values: []string{liqoconst.TypeNode}}
+			merged := MergeNodeSelector(
+				&v1.NodeSelector{NodeSelectorTerms: []v1.NodeSelectorTerm{{MatchFields: []v1.NodeSelectorRequirement{pin}}}},
+				&v1.NodeSelector{NodeSelectorTerms: []v1.NodeSelectorTerm{{MatchExpressions: []v1.NodeSelectorRequirement{virtual}}}},
+			)
+			Expect(merged.NodeSelectorTerms).To(Equal([]v1.NodeSelectorTerm{{
+				MatchExpressions: []v1.NodeSelectorRequirement{virtual},
+				MatchFields:      []v1.NodeSelectorRequirement{pin},
+			}}))
+		})
+
 		var (
 			getExpression = func(n int) v1.NodeSelectorRequirement {
 				return v1.NodeSelectorRequirement{

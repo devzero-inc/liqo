@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	corev1apply "k8s.io/client-go/applyconfigurations/core/v1"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	"k8s.io/utils/ptr"
@@ -97,6 +98,25 @@ func LocalPodOffloadedLabel(local *corev1.Pod) (*corev1apply.PodApplyConfigurati
 
 	return corev1apply.Pod(local.GetName(), local.GetNamespace()).
 		WithLabels(map[string]string{liqoconst.LocalPodLabelKey: liqoconst.LocalPodLabelValue}), true
+}
+
+// RemotePodUIDAnnotKey is set on a local pod to the UID of its remote copy (DevZero fork). Node agents on the
+// remote machine see that UID in cgroup paths and use the annotation to find the local pod.
+const RemotePodUIDAnnotKey = "offloading.liqo.io/remote-pod-uid"
+
+// RemotePodUIDFieldManager owns the remote UID annotation. It differs from ReflectionFieldManager because a
+// server-side apply drops the fields its manager previously owned and leaves out, such as the offloaded label.
+const RemotePodUIDFieldManager = "liqo-remote-pod-uid"
+
+// LocalPodRemoteUIDAnnotation forges the apply configuration that records the remote pod UID on the local pod.
+// It returns false when the annotation already holds that UID.
+func LocalPodRemoteUIDAnnotation(local *corev1.Pod, remoteUID types.UID) (*corev1apply.PodApplyConfiguration, bool) {
+	if remoteUID == "" || local.GetAnnotations()[RemotePodUIDAnnotKey] == string(remoteUID) {
+		return nil, false
+	}
+
+	return corev1apply.Pod(local.GetName(), local.GetNamespace()).
+		WithAnnotations(map[string]string{RemotePodUIDAnnotKey: string(remoteUID)}), true
 }
 
 // LocalPodStatus forges the status of the local pod, given the remote one.

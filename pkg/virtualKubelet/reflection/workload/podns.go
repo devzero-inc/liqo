@@ -281,8 +281,32 @@ func (npr *NamespacedPodReflector) Handle(ctx context.Context, name string) erro
 		klog.V(4).Infof("Skipping remote shadowpod %q update, as already synced", npr.RemoteRef(name))
 	}
 
+	// Record the remote pod UID on the local pod, so that node agents on the remote machine can map it back.
+	if remote != nil {
+		if err := npr.HandleRemoteUID(ctx, local, remote.GetUID()); err != nil {
+			return err
+		}
+	}
+
 	// Reflect the status from the remote pod to the local one.
 	return npr.HandleStatus(ctx, local, remote, shadow, info)
+}
+
+// HandleRemoteUID annotates the local pod with the UID of its remote copy (DevZero fork).
+func (npr *NamespacedPodReflector) HandleRemoteUID(ctx context.Context, local *corev1.Pod, remoteUID types.UID) error {
+	mutation, needsUpdate := forge.LocalPodRemoteUIDAnnotation(local, remoteUID)
+	if !needsUpdate {
+		return nil
+	}
+
+	defer trace.FromContext(ctx).Step("Updated the local pod remote UID annotation")
+	opts := metav1.ApplyOptions{Force: true, FieldManager: forge.RemotePodUIDFieldManager}
+	if _, err := npr.localPodsClient.Apply(ctx, mutation, opts); err != nil {
+		klog.Errorf("Failed to record the remote UID on local pod %q: %v", npr.LocalRef(local.GetName()), err)
+		return err
+	}
+
+	return nil
 }
 
 // HandleLabels mutates the local object labels, to mark the pod as offloaded and allow filtering at the informer level.
