@@ -1,0 +1,12 @@
+# DevZero fork of Liqo
+
+Branch `dz/v1.3` is Liqo v1.3.0 plus the patches DevZero's edge compute needs. Fork releases are tagged
+`v1.3.0-dz.N`; the `DevZero fork images` workflow publishes `ghcr.io/devzero-inc/liqo/{virtual-kubelet,webhook}`.
+
+| Patch | Component | Upstream? |
+| --- | --- | --- |
+| Keep `MatchFields` when merging node selectors (`pkg/utils/nodeUtils.go`), so DaemonSet pods keep their node pin | webhook | Yes, bug fix |
+| `--allow-host-namespaces`: pass `hostNetwork`, `hostPID`, `hostIPC` through to remote pods | virtual-kubelet | Opt-in flag |
+| Annotate each local pod with its remote copy's UID (`offloading.liqo.io/remote-pod-uid`) | virtual-kubelet | Possibly |
+
+Only virtual nodes pinned to a single edge machine run with `--allow-host-namespaces`.
