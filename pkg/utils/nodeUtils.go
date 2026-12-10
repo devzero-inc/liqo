@@ -93,8 +93,14 @@ func MergeNodeSelector(ns1, ns2 *corev1.NodeSelector) corev1.NodeSelector {
 		for j := range ns2.NodeSelectorTerms {
 			newMatchExpression := ns1.NodeSelectorTerms[i].DeepCopy().MatchExpressions
 			newMatchExpression = append(newMatchExpression, ns2.NodeSelectorTerms[j].MatchExpressions...)
+			// Keep MatchFields too: a DaemonSet pins each pod to its node with a
+			// metadata.name field selector, and dropping it makes the pod land on any
+			// virtual node, where the DaemonSet controller deletes and recreates it.
+			newMatchFields := ns1.NodeSelectorTerms[i].DeepCopy().MatchFields
+			newMatchFields = append(newMatchFields, ns2.NodeSelectorTerms[j].MatchFields...)
 			mergedNodeSelector.NodeSelectorTerms = append(mergedNodeSelector.NodeSelectorTerms, corev1.NodeSelectorTerm{
 				MatchExpressions: newMatchExpression,
+				MatchFields:      newMatchFields,
 			})
 		}
 	}

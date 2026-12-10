@@ -204,6 +204,9 @@ func RemoteShadowPod(local *corev1.Pod, remote *offloadingv1beta1.ShadowPod,
 	}
 }
 
+// AllowHostNamespaces is set by the --allow-host-namespaces flag (DevZero fork).
+var AllowHostNamespaces bool
+
 // RemotePodSpec forges the specs of the reflected pod specs, given the local ones.
 // It expects the local and remote objects to be deepcopies, as they are mutated.
 func RemotePodSpec(creation bool, local, remote *corev1.PodSpec, mutators ...RemotePodSpecMutator) corev1.PodSpec {
@@ -245,6 +248,13 @@ func RemotePodSpec(creation bool, local, remote *corev1.PodSpec, mutators ...Rem
 	remote.HostIPC = false
 	remote.HostNetwork = false
 	remote.HostPID = false
+	// DevZero fork: node agents pinned to one edge machine need that machine's
+	// host namespaces. Only virtual kubelets started with --allow-host-namespaces do this.
+	if AllowHostNamespaces {
+		remote.HostIPC = local.HostIPC
+		remote.HostNetwork = local.HostNetwork
+		remote.HostPID = local.HostPID
+	}
 
 	// Perform the additional mutations to implement advanced functionalities.
 	for _, mutator := range mutators {

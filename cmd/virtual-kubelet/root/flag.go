@@ -17,6 +17,7 @@ package root
 import (
 	"flag"
 	"fmt"
+	"github.com/liqotech/liqo/pkg/virtualKubelet/forge"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -45,6 +46,8 @@ func InstallFlags(flags *pflag.FlagSet, o *Opts) {
 	flags.StringVar(&o.NodeIP, "node-ip", o.NodeIP, "The IP address of the virtual kubelet pod, and assigned to the virtual node as internal address")
 	flags.Var(o.CertificateType, "certificate-type", "The type of virtual kubelet server certificate to generate, among kubelet, aws, self-signed")
 	flags.Uint16Var(&o.ListenPort, "listen-port", o.ListenPort, "The port to listen to for requests from the Kubernetes API server")
+	flags.BoolVar(&forge.AllowHostNamespaces, "allow-host-namespaces", forge.AllowHostNamespaces,
+		"Pass hostNetwork, hostPID and hostIPC through to remote pods (DevZero fork; for virtual nodes pinned to one machine)")
 	flags.BoolVar(&o.EnableProfiling, "enable-profiling", o.EnableProfiling, "Enable pprof profiling")
 
 	setReflectorsWorkers(flags, o)
