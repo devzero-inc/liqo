@@ -203,13 +203,20 @@ func (p *LiqoNodeProvider) patchTaints(ctx context.Context, taints []v1.Taint) e
 
 // patchNode patches the controlled node applying the provided function.
 func (p *LiqoNodeProvider) patchNode(ctx context.Context, changeFunc func(node *v1.Node) error) error {
-	original, err := json.Marshal(p.node)
+	// DevZero fork: base the patch on the live Node. Other controllers (Karpenter, the cloud node lifecycle) change its
+	// labels and taints, and an index-based JSON patch computed against a stale copy fails or edits the wrong element.
+	live, err := p.localClient.CoreV1().Nodes().Get(ctx, p.node.Name, metav1.GetOptions{})
+	if err != nil {
+		klog.Error(err)
+		return err
+	}
+	original, err := json.Marshal(live)
 	if err != nil {
 		klog.Error(err)
 		return err
 	}
 
-	newNode := p.node.DeepCopy()
+	newNode := live.DeepCopy()
 	err = changeFunc(newNode)
 	if err != nil {
 		klog.Error(err)
@@ -240,12 +247,15 @@ func (p *LiqoNodeProvider) patchNode(ctx context.Context, changeFunc func(node *
 		return err
 	}
 
-	p.node, err = p.localClient.CoreV1().Nodes().Patch(ctx,
+	// Never assign the result before checking the error: a failed Patch returns an empty Node, which would erase the
+	// provider's copy and make every later update fail with "resource name may not be empty".
+	patched, err := p.localClient.CoreV1().Nodes().Patch(ctx,
 		p.node.Name, types.JSONPatchType, bytes, metav1.PatchOptions{})
 	if err != nil {
 		klog.Error(err)
 		return err
 	}
+	p.node = patched
 
 	return nil
 }
