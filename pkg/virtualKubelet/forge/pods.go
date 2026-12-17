@@ -119,6 +119,36 @@ func LocalPodRemoteUIDAnnotation(local *corev1.Pod, remoteUID types.UID) (*corev
 		WithAnnotations(map[string]string{RemotePodUIDAnnotKey: string(remoteUID)}), true
 }
 
+// RemoteHostIPAnnotKey is set on a local pod to the address of the machine its remote copy runs on, the remote
+// pod's status.hostIP (DevZero fork). The local pod's own status.hostIP is the virtual kubelet's address, so node
+// agents use the annotation to reach the remote machine directly and to recognise calls coming from it.
+const RemoteHostIPAnnotKey = "offloading.liqo.io/remote-host-ip"
+
+// RemoteHostIPFieldManager owns the remote host IP annotation. It is separate from RemotePodUIDFieldManager because a
+// server-side apply drops the fields its manager previously owned and leaves out: applying without the annotation
+// removes it, and must not touch the remote UID.
+const RemoteHostIPFieldManager = "liqo-remote-host-ip"
+
+// LocalPodRemoteHostIPAnnotation forges the apply configuration that keeps the remote host IP annotation on the local
+// pod equal to hostIP. An empty or unparseable hostIP means the address is unknown (the remote pod is not scheduled
+// yet, or is being recreated): the configuration then leaves the annotation out, which removes it. It never falls
+// back to any other address. It returns false when the annotation is already in the wanted state.
+func LocalPodRemoteHostIPAnnotation(local *corev1.Pod, hostIP string) (*corev1apply.PodApplyConfiguration, bool) {
+	if net.ParseIP(hostIP) == nil {
+		hostIP = ""
+	}
+	current, present := local.GetAnnotations()[RemoteHostIPAnnotKey]
+	if hostIP == "" && !present || hostIP != "" && current == hostIP {
+		return nil, false
+	}
+
+	apply := corev1apply.Pod(local.GetName(), local.GetNamespace())
+	if hostIP != "" {
+		apply = apply.WithAnnotations(map[string]string{RemoteHostIPAnnotKey: hostIP})
+	}
+	return apply, true
+}
+
 // LocalPodStatus forges the status of the local pod, given the remote one.
 func LocalPodStatus(remote *corev1.PodStatus, translator PodIPTranslator, restarts int32, mutators ...RemotePodStatusMutator) corev1.PodStatus {
 	// Translate the relevant IPs
