@@ -79,4 +79,45 @@ var _ = Describe("DevZero fork pod forging", func() {
 			Entry("when the remote UID is unknown", nil, types.UID("")),
 		)
 	})
+
+	Describe("LocalPodRemoteHostIPAnnotation", func() {
+		pod := func(annotations map[string]string) *corev1.Pod {
+			return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns", Annotations: annotations}}
+		}
+		annotated := func(ip string) map[string]string { return map[string]string{forge.RemoteHostIPAnnotKey: ip} }
+
+		DescribeTable("sets the remote machine's address",
+			func(annotations map[string]string, hostIP string) {
+				apply, needed := forge.LocalPodRemoteHostIPAnnotation(pod(annotations), hostIP)
+				Expect(needed).To(BeTrue())
+				Expect(*apply.Name).To(Equal("p"))
+				Expect(*apply.Namespace).To(Equal("ns"))
+				Expect(apply.Annotations).To(Equal(map[string]string{forge.RemoteHostIPAnnotKey: hostIP}))
+			},
+			Entry("when the annotation is missing", nil, "10.60.1.5"),
+			Entry("when the remote pod moved to another machine", annotated("10.60.1.5"), "10.60.2.7"),
+			Entry("for an IPv6 machine address", nil, "fd00::5"),
+		)
+
+		DescribeTable("removes the annotation when the address is unknown",
+			func(hostIP string) {
+				apply, needed := forge.LocalPodRemoteHostIPAnnotation(pod(annotated("10.60.1.5")), hostIP)
+				Expect(needed).To(BeTrue())
+				// Applying without the key under the annotation's own field manager removes it.
+				Expect(apply.Annotations).To(BeEmpty())
+			},
+			Entry("remote pod not scheduled yet or gone", ""),
+			Entry("unparseable address", "not-an-ip"),
+		)
+
+		DescribeTable("does nothing",
+			func(annotations map[string]string, hostIP string) {
+				_, needed := forge.LocalPodRemoteHostIPAnnotation(pod(annotations), hostIP)
+				Expect(needed).To(BeFalse())
+			},
+			Entry("when the annotation already holds the address", annotated("10.60.1.5"), "10.60.1.5"),
+			Entry("when the address is unknown and there is no annotation", nil, ""),
+			Entry("when the address is unparseable and there is no annotation", map[string]string{"other": "x"}, "bogus"),
+		)
+	})
 })

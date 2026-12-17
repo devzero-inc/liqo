@@ -288,6 +288,15 @@ func (npr *NamespacedPodReflector) Handle(ctx context.Context, name string) erro
 		}
 	}
 
+	// Keep the address of the remote pod's machine on the local pod, so that node agents can reach it directly.
+	remoteHostIP := ""
+	if remote != nil {
+		remoteHostIP = remote.Status.HostIP
+	}
+	if err := npr.HandleRemoteHostIP(ctx, local, remoteHostIP); err != nil {
+		return err
+	}
+
 	// Reflect the status from the remote pod to the local one.
 	return npr.HandleStatus(ctx, local, remote, shadow, info)
 }
@@ -303,6 +312,24 @@ func (npr *NamespacedPodReflector) HandleRemoteUID(ctx context.Context, local *c
 	opts := metav1.ApplyOptions{Force: true, FieldManager: forge.RemotePodUIDFieldManager}
 	if _, err := npr.localPodsClient.Apply(ctx, mutation, opts); err != nil {
 		klog.Errorf("Failed to record the remote UID on local pod %q: %v", npr.LocalRef(local.GetName()), err)
+		return err
+	}
+
+	return nil
+}
+
+// HandleRemoteHostIP keeps the local pod annotated with the address of the machine its remote copy runs on, and
+// removes the annotation when that address is unknown (DevZero fork).
+func (npr *NamespacedPodReflector) HandleRemoteHostIP(ctx context.Context, local *corev1.Pod, hostIP string) error {
+	mutation, needsUpdate := forge.LocalPodRemoteHostIPAnnotation(local, hostIP)
+	if !needsUpdate {
+		return nil
+	}
+
+	defer trace.FromContext(ctx).Step("Updated the local pod remote host IP annotation")
+	opts := metav1.ApplyOptions{Force: true, FieldManager: forge.RemoteHostIPFieldManager}
+	if _, err := npr.localPodsClient.Apply(ctx, mutation, opts); err != nil {
+		klog.Errorf("Failed to record the remote host IP on local pod %q: %v", npr.LocalRef(local.GetName()), err)
 		return err
 	}
 

@@ -301,6 +301,40 @@ var _ = Describe("Namespaced Pod Reflection Tests", func() {
 							localAfter := GetPod(client, LocalNamespace, PodName)
 							Expect(localAfter.Status.Phase).To(BeIdenticalTo(corev1.PodRunning))
 						})
+						It("should not send a remote host IP it does not know", func() {
+							for _, action := range client.Actions() {
+								if patch, ok := action.(testing.PatchAction); ok {
+									Expect(string(patch.GetPatch())).ToNot(ContainSubstring(forge.RemoteHostIPAnnotKey))
+								}
+							}
+						})
+					})
+
+					When("the remote pod already runs on a machine (DevZero fork)", func() {
+						BeforeEach(func() {
+							remote.SetLabels(forge.ReflectionLabels())
+							remote.Status.Phase = corev1.PodRunning
+							remote.Status.HostIP = "10.60.1.5"
+							CreatePod(client, &remote)
+						})
+
+						It("should succeed", func() { Expect(err).ToNot(HaveOccurred()) })
+						It("should apply the remote machine's address to the local pod under its own field manager", func() {
+							// The fake clientset does not merge apply patches into its tracker, so assert the request.
+							var applied []string
+							for _, action := range client.Actions() {
+								patch, ok := action.(testing.PatchAction)
+								if !ok || patch.GetPatchType() != types.ApplyPatchType || patch.GetNamespace() != LocalNamespace ||
+									patch.GetName() != PodName {
+									continue
+								}
+								applied = append(applied, string(patch.GetPatch()))
+							}
+							Expect(applied).To(ContainElement(And(
+								ContainSubstring(`"`+forge.RemoteHostIPAnnotKey+`":"10.60.1.5"`),
+								Not(ContainSubstring(forge.RemotePodUIDAnnotKey)),
+							)))
+						})
 					})
 				})
 
