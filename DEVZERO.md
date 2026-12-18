@@ -12,3 +12,25 @@ Branch `dz/v1.3` is Liqo v1.3.0 plus the patches DevZero's edge compute needs. F
 | `patchNode` patches against the live Node and never stores a failed Patch's empty result (stale-cache patches wiped Nodes that Karpenter had changed) | virtual-kubelet | Yes, bug fix |
 
 Only virtual nodes pinned to a single edge machine run with `--allow-host-namespaces`.
+
+## Installing Liqo for edge compute
+
+Install Liqo with **full masquerade off** on the main cluster and on every edge cluster:
+
+```bash
+liqoctl install eks ... --set networking.fabric.config.fullMasquerade=false
+```
+
+`liqoctl install eks` sets `networking.fabric.config.fullMasquerade: true` (the chart default is `false`). With it on,
+the fabric source-NATs all traffic between the clusters' pods to the first IP of the sending cluster's external CIDR,
+so a server sees that address instead of its client's pod IP. A TCP connection that tunr's live migration restores
+in the other cluster then no longer matches its peer's socket and is reset. With it off, the DevZero Phase 3 gate
+(2026-12-17) kept one connection alive through a migration in each direction between two EKS clusters.
+
+For an existing install, `helm upgrade` the `liqo` release with the same value, or `liqoctl install` again with the
+flag. tunr's edge controller never changes Liqo. It reads `--fabric-full-masquerade-enabled` on the
+`liqo-controller-manager` Deployment in both clusters, and keeps the EdgeCluster's `PodSourceIPsPreserved` and `Ready`
+conditions false while either cluster has it on.
+
+The fork leaves the `liqoctl install eks` default alone. It publishes no `liqoctl` build, so changing the default
+here would not reach anyone installing Liqo.
