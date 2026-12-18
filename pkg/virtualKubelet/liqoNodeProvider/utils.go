@@ -81,16 +81,17 @@ func (p *LiqoNodeProvider) applyVirtualNodeMetadata(virtualNode *offloadingv1bet
 	p.lastAppliedTaints = taints
 }
 
+// applyVirtualNodeStatus sets the Node's capacity and allocatable to the
+// VirtualNode's resourceQuota.hard. The quota is their only source, so they
+// are replaced rather than merged: a resource that leaves the quota (an edge
+// machine that stops reporting nvidia.com/gpu) leaves the Node too, instead of
+// being advertised to the scheduler forever.
 func (p *LiqoNodeProvider) applyVirtualNodeStatus(virtualNode *offloadingv1beta1.VirtualNode) {
-	if p.node.Status.Capacity == nil {
-		p.node.Status.Capacity = v1.ResourceList{}
-	}
-	if p.node.Status.Allocatable == nil {
-		p.node.Status.Allocatable = v1.ResourceList{}
-	}
+	p.node.Status.Capacity = v1.ResourceList{}
+	p.node.Status.Allocatable = v1.ResourceList{}
 	for key, value := range virtualNode.Spec.ResourceQuota.Hard {
-		p.node.Status.Capacity[key] = value
-		p.node.Status.Allocatable[key] = value
+		p.node.Status.Capacity[key] = value.DeepCopy()
+		p.node.Status.Allocatable[key] = value.DeepCopy()
 	}
 
 	p.node.Status.Images = append([]v1.ContainerImage{}, virtualNode.Spec.Images...)
