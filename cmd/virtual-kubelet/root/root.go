@@ -296,6 +296,10 @@ func runRootCommand(ctx context.Context, c *Opts) error {
 		}
 
 		nodeProvider := nodeprovider.NewLiqoNodeProvider(&nodecfg)
+		// DevZero fork: adopt the live Node before the node controller is built from GetNode().
+		if err := nodeProvider.ReconcileAppliedMetadata(ctx); err != nil {
+			return err
+		}
 		nodeReady = nodeProvider.StartProvider(ctx)
 
 		nodeRunner, err = node.NewNodeController(

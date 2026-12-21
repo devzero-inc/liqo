@@ -20,8 +20,12 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	offloadingv1beta1 "github.com/liqotech/liqo/apis/offloading/v1beta1"
 	"github.com/liqotech/liqo/pkg/consts"
@@ -98,7 +102,9 @@ func TestRestartRemovesWhatTheVirtualNodeDropped(t *testing.T) {
 
 	// The machine lost its GPUs: the VirtualNode now has neither the GPU labels nor the GPU taint.
 	p := newRestartedProvider(client, edgeVirtualNode(map[string]string{"topology.kubernetes.io/zone": "edge-a"}))
-	p.reconcileAppliedMetadata(context.Background())
+	if err := p.ReconcileAppliedMetadata(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	got := getNode(t, client)
 	for _, gone := range []string{gpuLabel, gpuMemory} {
@@ -157,7 +163,9 @@ func TestUpgradeWithoutRecordRemovesNothing(t *testing.T) {
 
 	gpu := corev1.Taint{Key: "edge.devzero.io/gpu-pool", Value: "b200", Effect: corev1.TaintEffectNoSchedule}
 	p := newRestartedProvider(client, edgeVirtualNode(map[string]string{gpuMemory: "183359"}, gpu))
-	p.reconcileAppliedMetadata(context.Background())
+	if err := p.ReconcileAppliedMetadata(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	got := getNode(t, client)
 	if got.Labels[gpuLabel] != "NVIDIA-B200" || got.Labels[handLabel] != "ml-platform" {
@@ -172,7 +180,9 @@ func TestUpgradeWithoutRecordRemovesNothing(t *testing.T) {
 
 	// Next run: the VirtualNode drops what this run applied; the record proves it, so it goes.
 	p = newRestartedProvider(client, edgeVirtualNode(nil))
-	p.reconcileAppliedMetadata(context.Background())
+	if err := p.ReconcileAppliedMetadata(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	got = getNode(t, client)
 	if _, ok := got.Labels[gpuMemory]; ok {
@@ -243,7 +253,9 @@ func TestUpdatesKeepHandAddedLabelsAndTaints(t *testing.T) {
 func TestStartupBeforeTheNodeExists(t *testing.T) {
 	client := fake.NewClientset()
 	p := newRestartedProvider(client, edgeVirtualNode(map[string]string{gpuLabel: "NVIDIA-B200"}))
-	p.reconcileAppliedMetadata(context.Background())
+	if err := p.ReconcileAppliedMetadata(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	want := `["` + gpuLabel + `","` + consts.StorageAvailableLabel + `"]`
 	if a := p.node.Annotations[AppliedLabelsAnnotKey]; a != want {
@@ -251,5 +263,60 @@ func TestStartupBeforeTheNodeExists(t *testing.T) {
 	}
 	if p.node.Labels[gpuLabel] != "NVIDIA-B200" {
 		t.Errorf("hydrated labels = %v, want the VirtualNode's", p.node.Labels)
+	}
+}
+
+// Startup carries the hydrated metadata (--node-extra-labels, --node-extra-annotations, VirtualNode annotations) onto
+// the live Node it adopts, instead of dropping it with the in-memory copy.
+func TestStartupKeepsTheHydratedMetadata(t *testing.T) {
+	client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name: edgeNode, Labels: map[string]string{handLabel: "ml-platform"},
+	}})
+	p := &LiqoNodeProvider{
+		localClient: client,
+		node: node(&InitConfig{
+			NodeName: edgeNode, RemoteClusterID: "remote",
+			ExtraLabels:      map[string]string{"extra-label": "x"},
+			ExtraAnnotations: map[string]string{"extra-annotation": "y"},
+		}),
+		lastAppliedLabels: map[string]string{},
+	}
+	p.recordBaseMetadata()
+	vn := edgeVirtualNode(map[string]string{gpuLabel: "NVIDIA-B200"})
+	vn.Spec.Annotations = map[string]string{"vn-annotation": "z"}
+	p.hydrate(nil, vn)
+	if err := p.ReconcileAppliedMetadata(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := getNode(t, client)
+	for k, v := range map[string]string{"extra-label": "x", gpuLabel: "NVIDIA-B200", handLabel: "ml-platform"} {
+		if got.Labels[k] != v {
+			t.Errorf("label %s = %q, want %q", k, got.Labels[k], v)
+		}
+	}
+	for k, v := range map[string]string{"extra-annotation": "y", "vn-annotation": "z"} {
+		if got.Annotations[k] != v {
+			t.Errorf("annotation %s = %q, want %q", k, got.Annotations[k], v)
+		}
+	}
+}
+
+// A startup failure other than a missing Node is returned, so the virtual kubelet does not build the node controller
+// from a copy that would strip labels it never applied. A permanent error is not retried.
+func TestStartupReturnsPermanentErrors(t *testing.T) {
+	client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: edgeNode}})
+	gets := 0
+	client.PrependReactor("get", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		gets++
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, edgeNode, nil)
+	})
+	p := newRestartedProvider(client, edgeVirtualNode(nil))
+
+	if err := p.ReconcileAppliedMetadata(context.Background()); !apierrors.IsForbidden(err) {
+		t.Fatalf("err = %v, want the Forbidden error", err)
+	}
+	if gets != 1 {
+		t.Errorf("tried %d times, want 1: Forbidden is not transient", gets)
 	}
 }

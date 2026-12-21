@@ -22,6 +22,7 @@ package liqonodeprovider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	gomaps "maps"
 	"slices"
 	"sort"
@@ -193,33 +194,52 @@ func (p *LiqoNodeProvider) applyTaints(node *v1.Node, taints []v1.Taint) {
 	writeLedger(node, AppliedTaintsAnnotKey, p.taintLedger(taints))
 }
 
-// reconcileAppliedMetadata applies the VirtualNode labels and taints the provider was hydrated with to the live
-// Node, before the node controller first writes it, and removes the ones a previous run applied that the VirtualNode
-// no longer has. Running it before the node controller also hands that controller the live labels, so its
-// three-way status patch does not strip labels someone else added to the Node.
-func (p *LiqoNodeProvider) reconcileAppliedMetadata(ctx context.Context) {
+// ReconcileAppliedMetadata brings the live Node in line with the VirtualNode the provider was hydrated with. It
+// must run before the node controller is built from GetNode(): it removes the labels and taints a previous run
+// applied that the VirtualNode no longer has, and adopts the live Node, so the node controller's three-way status
+// patch (which reaches labels and annotations) starts from it and does not strip labels someone else added.
+//
+// It returns nil when the Node does not exist yet: the node controller then creates it from the hydrated copy, which
+// already carries the record. Any other error must stop startup, for the same reason.
+func (p *LiqoNodeProvider) ReconcileAppliedMetadata(ctx context.Context) error {
 	if !p.hydratedFromVirtualNode {
-		return
+		return nil
 	}
 	p.updateMutex.Lock()
 	defer p.updateMutex.Unlock()
 
-	// patchNode replaces p.node with the live Node; the hydrated status is newer than the live one.
-	status := p.node.Status.DeepCopy()
+	// The hydrated copy holds the newest metadata from the template (including --node-extra-labels and
+	// --node-extra-annotations) and the VirtualNode, and the newest status. patchNode replaces p.node with the live
+	// Node, so all of it is merged into the patch, and the status restored afterwards.
+	hydrated := p.node.DeepCopy()
 	labels := gomaps.Clone(p.lastAppliedLabels)
 	taints := slices.Clone(p.lastAppliedTaints)
-	err := retry.OnError(retry.DefaultBackoff, func(err error) bool { return !apierrors.IsNotFound(err) }, func() error {
-		if err := p.patchLabels(ctx, labels); err != nil {
-			return err
-		}
-		return p.patchTaints(ctx, taints)
-	})
-	p.node.Status = *status
 
+	transient := func(err error) bool {
+		return ctx.Err() == nil && (apierrors.IsConflict(err) || apierrors.IsServerTimeout(err) ||
+			apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) ||
+			apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err))
+	}
+	err := retry.OnError(retry.DefaultBackoff, transient, func() error {
+		return p.patchNode(ctx, func(node *v1.Node) error {
+			p.applyLabels(node, labels)
+			p.applyTaints(node, taints)
+			gomaps.Copy(node.Labels, hydrated.Labels)
+			for k, v := range hydrated.Annotations {
+				if k != AppliedLabelsAnnotKey && k != AppliedTaintsAnnotKey {
+					node.Annotations[k] = v
+				}
+			}
+			return nil
+		})
+	})
 	switch {
 	case apierrors.IsNotFound(err):
 		klog.Info("node not registered yet: it is created with the VirtualNode labels and taints")
+		return nil
 	case err != nil:
-		klog.Errorf("failed to reconcile the node labels and taints at startup: %v", err)
+		return fmt.Errorf("reconciling the node labels and taints at startup: %w", err)
 	}
+	p.node.Status = hydrated.Status
+	return nil
 }

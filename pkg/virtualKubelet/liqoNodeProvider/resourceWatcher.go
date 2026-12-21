@@ -38,9 +38,6 @@ import (
 func (p *LiqoNodeProvider) StartProvider(ctx context.Context) (ready chan struct{}) {
 	namespace := p.tenantNamespace
 
-	// DevZero fork: bring the live Node in line with the VirtualNode before the node controller starts writing it.
-	p.reconcileAppliedMetadata(ctx)
-
 	nodeInformerFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(
 		p.dynClient, p.resyncPeriod, corev1.NamespaceAll, func(opt *metav1.ListOptions) {
 			opt.FieldSelector = "metadata.name=" + p.nodeName
