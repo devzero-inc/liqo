@@ -90,6 +90,7 @@ func NewLiqoNodeProvider(cfg *InitConfig) *LiqoNodeProvider {
 		tenantNamespace:  cfg.Namespace,
 	}
 
+	nodeProvider.recordBaseMetadata()
 	nodeProvider.hydrate(cfg.ForeignCluster, cfg.VirtualNode)
 
 	return nodeProvider

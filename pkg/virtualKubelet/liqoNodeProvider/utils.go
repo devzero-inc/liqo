@@ -76,6 +76,10 @@ func (p *LiqoNodeProvider) applyVirtualNodeMetadata(virtualNode *offloadingv1bet
 	updatedTaints := slice.Sub(p.node.Spec.Taints, p.lastAppliedTaints)
 	p.node.Spec.Taints = slice.Merge(updatedTaints, taints)
 
+	// DevZero fork: a Node the node controller creates from this copy starts with the record of what was applied.
+	writeLedger(p.node, AppliedLabelsAnnotKey, p.labelLedger(labels))
+	writeLedger(p.node, AppliedTaintsAnnotKey, p.taintLedger(taints))
+
 	p.lastAppliedLabels = labels
 	p.lastAppliedAnnotations = annotations
 	p.lastAppliedTaints = taints
@@ -133,19 +137,17 @@ func (p *LiqoNodeProvider) recomputeNodeState() {
 	p.node.Status.Addresses = []v1.NodeAddress{{Type: v1.NodeInternalIP, Address: p.nodeIP}}
 }
 
+// patchLabels sets labels on the Node and removes the labels the virtual kubelet applied earlier that labels no
+// longer has. DevZero fork: what was applied is read from the Node's AppliedLabelsAnnotKey annotation as well as
+// from memory, so a label dropped while the virtual kubelet was down is removed too. There is no in-memory
+// short-circuit: every call checks the live Node, so the record is written even when nothing else changes.
 func (p *LiqoNodeProvider) patchLabels(ctx context.Context, labels map[string]string) error {
-	if reflect.DeepEqual(labels, p.lastAppliedLabels) {
-		return nil
-	}
 	if labels == nil {
 		labels = map[string]string{}
 	}
 
 	if err := p.patchNode(ctx, func(node *v1.Node) error {
-		nodeLabels := node.GetLabels()
-		nodeLabels = maps.Sub(nodeLabels, p.lastAppliedLabels)
-		nodeLabels = maps.Merge(nodeLabels, labels)
-		node.Labels = nodeLabels
+		p.applyLabels(node, labels)
 		return nil
 	}); err != nil {
 		klog.Error(err)
@@ -179,19 +181,16 @@ func (p *LiqoNodeProvider) patchAnnotations(ctx context.Context, annotations map
 	return nil
 }
 
+// patchTaints sets taints on the Node and removes the taints the virtual kubelet applied earlier that taints no
+// longer has. DevZero fork: what was applied is read from the Node's AppliedTaintsAnnotKey annotation as well as
+// from memory, so a taint dropped while the virtual kubelet was down is removed too.
 func (p *LiqoNodeProvider) patchTaints(ctx context.Context, taints []v1.Taint) error {
-	if reflect.DeepEqual(taints, p.lastAppliedTaints) {
-		return nil
-	}
 	if taints == nil {
 		taints = []v1.Taint{}
 	}
 
 	if err := p.patchNode(ctx, func(node *v1.Node) error {
-		nodeTaints := node.Spec.Taints
-		nodeTaints = slice.Sub(nodeTaints, p.lastAppliedTaints)
-		nodeTaints = slice.Merge(nodeTaints, taints)
-		node.Spec.Taints = nodeTaints
+		p.applyTaints(node, taints)
 		return nil
 	}); err != nil {
 		klog.Error(err)

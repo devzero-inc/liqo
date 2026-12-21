@@ -44,6 +44,12 @@ type LiqoNodeProvider struct {
 	lastAppliedAnnotations map[string]string
 	lastAppliedTaints      []corev1.Taint
 
+	// DevZero fork: labels and taints every Node of this virtual kubelet gets regardless of the VirtualNode
+	// (kubelet-standard, Liqo's own). They are never recorded as applied from the VirtualNode, so never removed.
+	baseLabelKeys           map[string]struct{}
+	baseTaintIDs            map[string]struct{}
+	hydratedFromVirtualNode bool
+
 	nodeName           string
 	nodeIP             string
 	foreignClusterID   liqov1beta1.ClusterID
@@ -120,6 +126,7 @@ func (p *LiqoNodeProvider) hydrate(
 	defer p.updateMutex.Unlock()
 
 	if virtualNode != nil {
+		p.hydratedFromVirtualNode = true
 		p.applyVirtualNodeMetadata(virtualNode)
 		p.applyVirtualNodeStatus(virtualNode)
 	}
