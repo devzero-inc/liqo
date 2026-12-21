@@ -564,7 +564,7 @@ var _ = Describe("NodeProvider", func() {
 				Spec:       offloadingv1beta1.VirtualNodeSpec{Labels: map[string]string{"edge": trueValue}},
 			},
 		})
-		restarted.reconcileAppliedMetadata(ctx)
+		Expect(restarted.ReconcileAppliedMetadata(ctx)).To(Succeed())
 
 		node, err = client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 		Expect(err).ToNot(HaveOccurred())
