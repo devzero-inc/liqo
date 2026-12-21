@@ -534,4 +534,48 @@ var _ = Describe("NodeProvider", func() {
 		Expect(ok).To(BeFalse())
 	})
 
+	// DevZero fork: against a real API server, a label and taint the VirtualNode dropped while the virtual kubelet
+	// was down leave the Node when the next virtual kubelet starts, and hand-added ones stay.
+	It("removes what a previous run applied and the VirtualNode dropped, at startup", func() {
+		client := kubernetes.NewForConfigOrDie(cluster.GetCfg())
+		gpuTaint := v1.Taint{Key: "nvidia.com/gpu", Value: "present", Effect: v1.TaintEffectNoSchedule}
+
+		By("A first run applies a GPU label and taint")
+		Expect(nodeProvider.patchLabels(ctx, map[string]string{"nvidia.com/gpu.product": "NVIDIA-B200"})).To(Succeed())
+		Expect(nodeProvider.patchTaints(ctx, []v1.Taint{gpuTaint})).To(Succeed())
+
+		By("Someone adds a label and a taint by hand")
+		node, err := client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		node.Labels["team.example.com/owner"] = "ml-platform"
+		node.Spec.Taints = append(node.Spec.Taints, v1.Taint{Key: "maintenance.example.com/drain", Effect: v1.TaintEffectNoSchedule})
+		_, err = client.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+
+		By("A fresh virtual kubelet starts from a VirtualNode without the GPU label and taint")
+		restarted := NewLiqoNodeProvider(&InitConfig{
+			NodeName:        nodeName,
+			Namespace:       kubeletNamespace,
+			HomeConfig:      cluster.GetCfg(),
+			RemoteConfig:    cluster.GetCfg(),
+			RemoteClusterID: foreignClusterID,
+			VirtualNode: &offloadingv1beta1.VirtualNode{
+				ObjectMeta: metav1.ObjectMeta{Name: nodeName, Namespace: kubeletNamespace},
+				Spec:       offloadingv1beta1.VirtualNodeSpec{Labels: map[string]string{"edge": trueValue}},
+			},
+		})
+		restarted.reconcileAppliedMetadata(ctx)
+
+		node, err = client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(node.Labels).ToNot(HaveKey("nvidia.com/gpu.product"))
+		Expect(node.Labels).To(HaveKeyWithValue("team.example.com/owner", "ml-platform"))
+		Expect(node.Labels).To(HaveKeyWithValue("edge", trueValue))
+		Expect(node.Labels).To(HaveKeyWithValue(v1.LabelHostname, nodeName))
+		Expect(node.Spec.Taints).ToNot(ContainElement(gpuTaint))
+		Expect(node.Spec.Taints).To(ContainElement(HaveField("Key", "maintenance.example.com/drain")))
+		Expect(node.Spec.Taints).To(ContainElement(HaveField("Key", consts.VirtualNodeTolerationKey)))
+		Expect(restarted.GetNode().Labels).To(HaveKeyWithValue("team.example.com/owner", "ml-platform"))
+	})
+
 })
